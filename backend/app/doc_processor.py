@@ -1,3 +1,4 @@
+import base64
 import io
 import os
 import re
@@ -7,7 +8,8 @@ import pymupdf  # PyMuPDF
 from docx import Document
 
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt"} | IMAGE_EXTENSIONS
 
 MEDICAL_KEYWORDS = {
     "diagnosis",
@@ -47,6 +49,53 @@ def detect_medical_sensitivity(text: str) -> bool:
     return matches >= 2
 
 
+def _ocr_image_bytes(image_bytes: bytes, mime_type: str = "image/png") -> str:
+    """Extract text from image bytes using pytesseract or Azure OpenAI Vision."""
+    try:
+        import pytesseract
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(image_bytes))
+        text = pytesseract.image_to_string(img)
+        if text and text.strip():
+            return text.strip()
+    except Exception:
+        pass
+
+    # Fallback to Azure OpenAI Vision if configured
+    try:
+        from .ai_service import ai_service
+
+        if ai_service.is_configured and ai_service.client is not None:
+            b64 = base64.b64encode(image_bytes).decode("ascii")
+            resp = ai_service.client.chat.completions.create(
+                model=ai_service.deployment,
+                temperature=0.0,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "Extract all readable text from this image accurately. Return only the extracted text.",
+                    },
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": f"data:{mime_type};base64,{b64}"},
+                            }
+                        ],
+                    },
+                ],
+            )
+            content = (resp.choices[0].message.content or "").strip()
+            if content:
+                return content
+    except Exception:
+        pass
+
+    return ""
+
+
 def extract_text_from_file(filename: str, content: bytes) -> Tuple[str, str, Dict[str, str]]:
     if not filename:
         raise DocumentValidationError("Filename is missing.")
@@ -73,14 +122,38 @@ def extract_text_from_file(filename: str, content: bytes) -> Tuple[str, str, Dic
             doc = pymupdf.open(stream=content, filetype="pdf")
             metadata["pages"] = str(len(doc))
             pages_text = []
+            ocr_used = False
             for page in doc:
-                page_txt = page.get_text("text")
+                page_txt = (page.get_text("text") or "").strip()
+                if len(page_txt) < 20:
+                    pix = page.get_pixmap(dpi=200)
+                    ocr_txt = _ocr_image_bytes(pix.tobytes("png"), "image/png")
+                    if ocr_txt:
+                        page_txt = ocr_txt
+                        ocr_used = True
                 if page_txt:
-                    pages_text.append(page_txt.strip())
+                    pages_text.append(page_txt)
             doc.close()
+            if ocr_used:
+                metadata["ocr_used"] = "true"
             extracted = "\n\n".join(pages_text)
         except Exception as exc:
             raise DocumentValidationError(f"Could not read PDF file: {exc}") from exc
+
+    elif ext in IMAGE_EXTENSIONS:
+        mime_map = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+        }
+        extracted = _ocr_image_bytes(content, mime_map.get(ext, "image/png"))
+        if extracted:
+            metadata["ocr_used"] = "true"
+        else:
+            raise DocumentValidationError(
+                "Could not extract text from this image. Install Tesseract OCR (and pytesseract/Pillow) or configure Azure OpenAI Vision in .env."
+            )
 
     elif ext == ".docx":
         try:

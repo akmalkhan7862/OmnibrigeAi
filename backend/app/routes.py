@@ -1,6 +1,10 @@
-from typing import Any, Dict, Optional
+import io
+import re
+from typing import Any, Dict, List, Optional
 
+from docx import Document as DocxDocument
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from .ai_service import ai_service
@@ -90,6 +94,11 @@ class TranslateRequest(TextRequest):
     target_language: str = "Tamil"
 
 
+class FlashcardsRequest(TextRequest):
+    topic: str = ""
+    count: int = Field(10, ge=3, le=20)
+
+
 class AskRequest(TextRequest):
     question: str = Field(..., min_length=1, max_length=2000)
 
@@ -100,6 +109,24 @@ class PreferencesRequest(BaseModel):
     line_spacing: float = Field(1.6, ge=1.2, le=2.4)
     high_contrast: bool = False
     comfortable_mode: bool = False
+
+
+class ExportSection(BaseModel):
+    heading: Optional[str] = None
+    body: Any
+
+
+class ExportDocxRequest(BaseModel):
+    title: str = "OmniBridge AI Export"
+    filename: str = "omnibridge_export.docx"
+    sections: List[ExportSection] = Field(default_factory=list)
+
+
+class TtsRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=20000)
+    voice: str = "en-US-AriaNeural"
+    rate: float = Field(1.0, ge=0.5, le=2.0)
+    filename: str = "omnibridge_narration"
 
 
 @router.get("/health")
@@ -143,6 +170,7 @@ async def upload_document(
         "word_count": len(words),
         "char_count": len(extracted_text),
         "is_medical_sensitive": is_medical,
+        "ocr_used": metadata.get("ocr_used") == "true",
         "store_content": store_content,
         "extracted_text": extracted_text,
         "metadata": metadata,
@@ -177,6 +205,7 @@ def load_sample_document(sample_key: str, store_content: bool = True) -> Dict[st
         "word_count": len(words),
         "char_count": len(text),
         "is_medical_sensitive": is_medical,
+        "ocr_used": False,
         "store_content": store_content,
         "extracted_text": text,
     }
@@ -251,6 +280,20 @@ def api_study(req: TextRequest) -> Dict[str, Any]:
     return {**result, "history_id": history_id}
 
 
+@router.post("/ai/flashcards")
+def api_flashcards(req: FlashcardsRequest) -> Dict[str, Any]:
+    result = ai_service.generate_flashcards(req.text, req.topic, req.count)
+    history_id = save_history_entry(
+        req.document_id,
+        req.filename,
+        "flashcards",
+        result["mode_used"],
+        {"topic": req.topic, "count": req.count},
+        result,
+    )
+    return {**result, "history_id": history_id}
+
+
 @router.post("/ai/actions")
 def api_actions(req: TextRequest) -> Dict[str, Any]:
     result = ai_service.extract_actions(req.text)
@@ -313,3 +356,72 @@ def api_get_preferences() -> Dict[str, Any]:
 @router.put("/preferences")
 def api_update_preferences(req: PreferencesRequest) -> Dict[str, Any]:
     return update_preferences(req.model_dump())
+
+
+@router.post("/export/docx")
+def api_export_docx(req: ExportDocxRequest) -> Response:
+    doc = DocxDocument()
+    doc.add_heading(req.title or "OmniBridge AI Export", level=1)
+
+    for section in req.sections:
+        if section.heading:
+            doc.add_heading(section.heading, level=2)
+        body = section.body
+        if isinstance(body, list):
+            for item in body:
+                text = str(item).strip()
+                if text:
+                    doc.add_paragraph(text, style="List Bullet")
+        else:
+            for para in str(body or "").split("\n\n"):
+                cleaned = para.strip()
+                if cleaned:
+                    doc.add_paragraph(cleaned)
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", req.filename or "omnibridge_export.docx")
+    if not safe_name.lower().endswith(".docx"):
+        safe_name += ".docx"
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
+
+
+@router.post("/ai/tts")
+async def api_tts_audio(req: TtsRequest) -> Response:
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", req.filename or "omnibridge_narration")
+    text_chunk = req.text[:10000].strip()
+
+    try:
+        import edge_tts
+
+        pct = int(round((req.rate - 1.0) * 100))
+        rate_str = f"{pct:+d}%"
+        communicate = edge_tts.Communicate(text_chunk, voice=req.voice, rate=rate_str)
+        audio_chunks = []
+        async for chunk in communicate.stream():
+            if chunk.get("type") == "audio":
+                audio_chunks.append(chunk["data"])
+        audio_bytes = b"".join(audio_chunks)
+        if audio_bytes:
+            return Response(
+                content=audio_bytes,
+                media_type="audio/mpeg",
+                headers={"Content-Disposition": f'attachment; filename="{safe_name}.mp3"'},
+            )
+    except ImportError:
+        raise HTTPException(
+            status_code=501,
+            detail="MP3 export requires 'edge-tts'. Install it with: pip install edge-tts",
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not generate MP3 audio: {exc}",
+        ) from exc
+
+    raise HTTPException(status_code=502, detail="No audio data generated.")

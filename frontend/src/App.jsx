@@ -6,6 +6,7 @@ import {
   Globe,
   History,
   Home,
+  Layers,
   LayoutDashboard,
   Menu,
   MessageSquare,
@@ -13,14 +14,17 @@ import {
   Sliders,
   Sparkles,
   Volume2,
+  Wand2,
   X,
 } from 'lucide-react';
 import { api } from './api/client';
-import { ModeBanner } from './components/CommonUI';
+import { ErrorBanner, ModeBanner } from './components/CommonUI';
 import LandingPage from './pages/LandingPage';
 import DashboardPage from './pages/DashboardPage';
 import AccessibilityPage from './pages/AccessibilityPage';
 import HistoryPage from './pages/HistoryPage';
+import OneClickAccessibilityPage from './pages/OneClickAccessibilityPage';
+import SmartFlashcardsPage from './pages/SmartFlashcardsPage';
 import {
   ActionsView,
   AssistantView,
@@ -33,11 +37,13 @@ import {
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, group: 'Workspace' },
+  { id: 'one-click', label: 'One-Click Accessible', icon: Wand2, group: 'Workspace' },
   { id: 'simplify', label: 'AI Simplifier', icon: Sparkles, group: 'Tools' },
   { id: 'summary', label: 'Smart Summary', icon: FileText, group: 'Tools' },
   { id: 'translate', label: 'Translator', icon: Globe, group: 'Tools' },
   { id: 'speech', label: 'Text-to-Speech', icon: Volume2, group: 'Tools' },
   { id: 'study', label: 'Study Mode', icon: BookOpen, group: 'Tools' },
+  { id: 'flashcards', label: 'Smart Flashcards', icon: Layers, group: 'Tools' },
   { id: 'actions', label: 'Action Items', icon: CheckSquare, group: 'Tools' },
   { id: 'assistant', label: 'Reading Assistant', icon: MessageSquare, group: 'Tools' },
   { id: 'history', label: 'History', icon: History, group: 'System' },
@@ -51,11 +57,20 @@ export default function App() {
     azure_openai_configured: false,
     mode_label: 'Demo Mode (Local Fallback)',
   });
-  const [activeDoc, setActiveDoc] = useState(null);
+  const [activeDoc, setActiveDoc] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('omnibridge_active_doc');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
   const [stats, setStats] = useState({ total_documents: 0, total_words_processed: 0, total_actions: 0 });
   const [recentDocs, setRecentDocs] = useState([]);
   const [historyItems, setHistoryItems] = useState([]);
   const [reopenedResults, setReopenedResults] = useState({});
+  const [appError, setAppError] = useState('');
+  const [oneClickSignal, setOneClickSignal] = useState(0);
   const [prefs, setPrefs] = useState({
     dyslexia_font: false,
     font_size: 16,
@@ -113,28 +128,44 @@ export default function App() {
 
   const handleDocumentLoaded = (doc) => {
     setActiveDoc(doc);
+    try {
+      sessionStorage.setItem('omnibridge_active_doc', JSON.stringify(doc));
+    } catch {
+      // Ignore storage quota errors
+    }
     setReopenedResults({});
     refreshWorkspaceData();
   };
 
   const handleLoadSample = async (sampleKey) => {
+    setAppError('');
     try {
       const doc = await api.loadSample(sampleKey);
       handleDocumentLoaded(doc);
-    } catch {
-      // Handled in UI
+    } catch (err) {
+      setAppError(err.message || 'Could not load sample document. Is the backend running?');
     }
   };
 
   const handleLoadRecentDoc = async (docId) => {
+    setAppError('');
     try {
       const doc = await api.getDocument(docId);
       if (doc && doc.extracted_text) {
-        setActiveDoc({ ...doc, document_id: doc.id });
+        const loaded = { ...doc, document_id: doc.id };
+        setActiveDoc(loaded);
+        try {
+          sessionStorage.setItem('omnibridge_active_doc', JSON.stringify(loaded));
+        } catch {
+          // Ignore
+        }
+        setReopenedResults({});
         setView('simplify');
+      } else {
+        setAppError('This document has metadata only (content was not stored for privacy). Please re-upload it.');
       }
-    } catch {
-      // Ignore
+    } catch (err) {
+      setAppError(err.message || 'Could not load recent document.');
     }
   };
 
@@ -155,6 +186,7 @@ export default function App() {
       summary: 'summary',
       translate: 'translate',
       study: 'study',
+      flashcards: 'flashcards',
       actions: 'actions',
       qa: 'assistant',
     };
@@ -185,6 +217,11 @@ export default function App() {
   const navigate = (nextView) => {
     setView(nextView);
     setMobileMenuOpen(false);
+  };
+
+  const handleMakeAccessible = () => {
+    setOneClickSignal((n) => n + 1);
+    navigate('one-click');
   };
 
   if (view === 'landing') {
@@ -284,6 +321,16 @@ export default function App() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {activeDoc && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handleMakeAccessible}
+              >
+                <Wand2 size={14} />
+                Make This Document Accessible
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-outline btn-sm"
@@ -300,16 +347,39 @@ export default function App() {
             isDemo={!health.azure_openai_configured}
             modeLabel={health.mode_label}
           />
+          <ErrorBanner message={appError} onDismiss={() => setAppError('')} />
 
           {view === 'dashboard' && (
             <DashboardPage
               activeDoc={activeDoc}
               onDocumentLoaded={handleDocumentLoaded}
-              onClearDocument={() => setActiveDoc(null)}
+              onClearDocument={() => {
+                setActiveDoc(null);
+                setReopenedResults({});
+                try {
+                  sessionStorage.removeItem('omnibridge_active_doc');
+                } catch {
+                  // Ignore
+                }
+              }}
               onNavigate={navigate}
+              onMakeAccessible={handleMakeAccessible}
               stats={stats}
               recentDocs={recentDocs}
               onLoadRecentDoc={handleLoadRecentDoc}
+            />
+          )}
+
+          {view === 'one-click' && (
+            <OneClickAccessibilityPage
+              key={`oneclick-${docKey}`}
+              activeDoc={activeDoc}
+              onGoUpload={() => navigate('dashboard')}
+              onLoadSample={handleLoadSample}
+              onActionComplete={refreshWorkspaceData}
+              prefs={prefs}
+              onUpdatePrefs={handleUpdatePrefs}
+              autoRunSignal={oneClickSignal}
             />
           )}
 
@@ -362,6 +432,17 @@ export default function App() {
               onGoUpload={() => navigate('dashboard')}
               onLoadSample={handleLoadSample}
               initialResult={reopenedResults.study}
+              onActionComplete={refreshWorkspaceData}
+            />
+          )}
+
+          {view === 'flashcards' && (
+            <SmartFlashcardsPage
+              key={`flashcards-${docKey}`}
+              activeDoc={activeDoc}
+              onGoUpload={() => navigate('dashboard')}
+              onLoadSample={handleLoadSample}
+              initialResult={reopenedResults.flashcards}
               onActionComplete={refreshWorkspaceData}
             />
           )}

@@ -10,7 +10,7 @@ import {
 import { api } from '../api/client';
 import { ErrorBanner } from './CommonUI';
 
-const ALLOWED_EXTS = ['.pdf', '.docx', '.txt'];
+const ALLOWED_EXTS = ['.pdf', '.docx', '.txt', '.png', '.jpg', '.jpeg', '.webp'];
 const MAX_SIZE_BYTES = 10 * 1024 * 1024;
 
 function formatBytes(bytes) {
@@ -38,7 +38,7 @@ export default function DocumentUploader({ activeDoc, onDocumentLoaded, onClearD
     const lower = file.name.toLowerCase();
     const validExt = ALLOWED_EXTS.some((ext) => lower.endsWith(ext));
     if (!validExt) {
-      setError('Unsupported file type. Please select a PDF, DOCX, or TXT file.');
+      setError('Unsupported file type. Please select a PDF, DOCX, TXT, PNG, JPG, or WEBP file.');
       return;
     }
     if (file.size === 0) {
@@ -55,7 +55,7 @@ export default function DocumentUploader({ activeDoc, onDocumentLoaded, onClearD
       const data = await api.uploadDocument(file, storeContent);
       onDocumentLoaded(data);
       setSuccessMsg(
-        `Extracted ${data.word_count} words from "${data.filename}" (${formatBytes(data.file_size)}).`
+        `Extracted ${data.word_count} words from "${data.filename}" (${formatBytes(data.file_size)})${data.ocr_used ? ' via OCR' : ''}.`
       );
     } catch (err) {
       setError(err.message || 'Failed to process document.');
@@ -176,7 +176,7 @@ export default function DocumentUploader({ activeDoc, onDocumentLoaded, onClearD
             <input
               ref={inputRef}
               type="file"
-              accept=".pdf,.docx,.txt"
+              accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.webp"
               className="sr-only"
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -196,7 +196,7 @@ export default function DocumentUploader({ activeDoc, onDocumentLoaded, onClearD
                   Drag and drop your document here, or click to browse
                 </div>
                 <div style={{ fontSize: '0.86rem', color: 'var(--color-text-muted)', marginBottom: 14 }}>
-                  Supports PDF, DOCX, and TXT up to 10 MB
+                  Supports PDF (including scanned), DOCX, TXT, and images (PNG/JPG/WEBP) up to 10 MB
                 </div>
                 <button
                   type="button"

@@ -3,11 +3,14 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  Download,
   FileText,
   Info,
+  Printer,
   ShieldAlert,
   Upload,
 } from 'lucide-react';
+import { api } from '../api/client';
 
 export function CopyButton({ text, label = 'Copy' }) {
   const [copied, setCopied] = useState(false);
@@ -139,6 +142,92 @@ export function ErrorBanner({ message, onDismiss }) {
           Dismiss
         </button>
       )}
+    </div>
+  );
+}
+
+export function ExportBar({ title, filenameBase = 'omnibridge_export', sections = [] }) {
+  const [exporting, setExporting] = useState(false);
+
+  if (!sections.length) return null;
+
+  const downloadBlob = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleMarkdown = () => {
+    const lines = [`# ${title || 'OmniBridge AI Export'}`, ''];
+    for (const sec of sections) {
+      if (sec.heading) {
+        lines.push(`## ${sec.heading}`, '');
+      }
+      if (Array.isArray(sec.body)) {
+        sec.body.forEach((item) => {
+          if (String(item).trim()) lines.push(`- ${item}`);
+        });
+        lines.push('');
+      } else if (sec.body) {
+        lines.push(String(sec.body), '');
+      }
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    downloadBlob(blob, `${filenameBase}.md`);
+  };
+
+  const handleDocx = async () => {
+    setExporting(true);
+    try {
+      const blob = await api.exportDocx({
+        title: title || 'OmniBridge AI Export',
+        filename: `${filenameBase}.docx`,
+        sections,
+      });
+      downloadBlob(blob, `${filenameBase}.docx`);
+    } catch {
+      // Fallback to Markdown if backend export fails
+      handleMarkdown();
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <button
+        type="button"
+        className="btn btn-outline btn-sm"
+        onClick={handleMarkdown}
+        title="Download as Markdown"
+      >
+        <Download size={14} />
+        .MD
+      </button>
+      <button
+        type="button"
+        className="btn btn-outline btn-sm"
+        onClick={handleDocx}
+        disabled={exporting}
+        title="Download as Word Document"
+      >
+        <Download size={14} />
+        {exporting ? 'Exporting...' : '.DOCX'}
+      </button>
+      <button
+        type="button"
+        className="btn btn-outline btn-sm"
+        onClick={() => window.print()}
+        title="Print or Save as PDF"
+      >
+        <Printer size={14} />
+        Print / PDF
+      </button>
     </div>
   );
 }

@@ -7,6 +7,7 @@ const ACTION_LABELS = {
   summary: 'Smart Summary',
   translate: 'Translator',
   study: 'Study Mode',
+  flashcards: 'Smart Flashcards',
   actions: 'Action Items',
   qa: 'Reading Assistant',
 };

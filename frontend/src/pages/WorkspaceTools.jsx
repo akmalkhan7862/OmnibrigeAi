@@ -3,6 +3,7 @@ import {
   BookOpen,
   CheckCircle2,
   CheckSquare,
+  Download,
   Globe,
   Loader2,
   MessageSquare,
@@ -19,6 +20,7 @@ import {
   CopyButton,
   EmptyDocumentNotice,
   ErrorBanner,
+  ExportBar,
   MedicalDisclaimer,
 } from '../components/CommonUI';
 
@@ -140,7 +142,23 @@ export function SimplifyView({ activeDoc, onGoUpload, onLoadSample, initialResul
               <span className="badge badge-teal">{result.level}</span>
               {result.is_demo && <span className="badge">Demo Mode</span>}
             </h2>
-            <CopyButton text={result.simplified_text} />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <CopyButton text={result.simplified_text} />
+              <ExportBar
+                title={`Simplified (${result.level}) — ${activeDoc?.filename || 'Document'}`}
+                filenameBase="simplified_document"
+                sections={[
+                  { heading: 'Overview', body: result.explanation },
+                  { heading: 'Simplified Text', body: result.simplified_text },
+                  ...(result.key_terms?.length
+                    ? [{
+                        heading: 'Key Terms Explained',
+                        body: result.key_terms.map((kt) => `${kt.term}: ${kt.plain_meaning}`),
+                      }]
+                    : []),
+                ]}
+              />
+            </div>
           </div>
 
           <div
@@ -154,6 +172,53 @@ export function SimplifyView({ activeDoc, onGoUpload, onLoadSample, initialResul
           >
             {result.explanation}
           </div>
+
+          {result.original_readability && result.simplified_readability && (
+            <div
+              className="grid-2"
+              style={{
+                marginBottom: 16,
+                gap: 12,
+              }}
+            >
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--color-border)',
+                }}
+              >
+                <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>
+                  Original Readability
+                </div>
+                <div style={{ fontSize: '1.05rem', fontWeight: 700, marginTop: 4 }}>
+                  Grade {result.original_readability.grade_level} · {result.original_readability.label}
+                </div>
+                <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)', marginTop: 2 }}>
+                  Ease: {result.original_readability.reading_ease}/100 · Avg {result.original_readability.avg_sentence_length} words/sentence
+                </div>
+              </div>
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--color-secondary-soft)',
+                  border: '1px solid var(--color-secondary)',
+                }}
+              >
+                <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-primary)', textTransform: 'uppercase' }}>
+                  Simplified Readability
+                </div>
+                <div style={{ fontSize: '1.05rem', fontWeight: 700, marginTop: 4, color: 'var(--color-primary)' }}>
+                  Grade {result.simplified_readability.grade_level} · {result.simplified_readability.label}
+                </div>
+                <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)', marginTop: 2 }}>
+                  Ease: {result.simplified_readability.reading_ease}/100 · Avg {result.simplified_readability.avg_sentence_length} words/sentence
+                </div>
+              </div>
+            </div>
+          )}
 
           <div style={{ whiteSpace: 'pre-wrap', marginBottom: 18 }}>
             {result.simplified_text}
@@ -217,7 +282,7 @@ export function SummaryView({ activeDoc, onGoUpload, onLoadSample, initialResult
     }
   };
 
-  if (!activeDoc) {
+  if (!activeDoc && !result) {
     return (
       <div>
         <div className="page-header">
@@ -234,7 +299,7 @@ export function SummaryView({ activeDoc, onGoUpload, onLoadSample, initialResult
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 className="page-title">Smart Summary</h1>
-          <p className="page-subtitle">Concise overview and critical takeaways from {activeDoc.filename}.</p>
+          <p className="page-subtitle">Concise overview and critical takeaways from {activeDoc?.filename || 'Saved Result'}.</p>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           {result && (
@@ -249,7 +314,7 @@ export function SummaryView({ activeDoc, onGoUpload, onLoadSample, initialResult
         </div>
       </div>
 
-      <MedicalDisclaimer visible={activeDoc.is_medical_sensitive} />
+      <MedicalDisclaimer visible={activeDoc?.is_medical_sensitive} />
       <ErrorBanner message={error} onDismiss={() => setError('')} />
 
       {result && (
@@ -260,7 +325,18 @@ export function SummaryView({ activeDoc, onGoUpload, onLoadSample, initialResult
                 Executive Summary
                 {result.is_demo && <span className="badge">Demo Mode</span>}
               </h2>
-              <CopyButton text={result.summary} />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <CopyButton text={result.summary} />
+                <ExportBar
+                  title={`Smart Summary — ${activeDoc?.filename || 'Document'}`}
+                  filenameBase="smart_summary"
+                  sections={[
+                    { heading: 'Executive Summary', body: result.summary },
+                    ...(result.key_points?.length ? [{ heading: 'Key Points', body: result.key_points }] : []),
+                    ...(result.highlights?.length ? [{ heading: 'Critical Highlights', body: result.highlights }] : []),
+                  ]}
+                />
+              </div>
             </div>
             <p style={{ margin: 0 }}>{result.summary}</p>
           </div>
@@ -340,7 +416,7 @@ export function TranslateView({ activeDoc, onGoUpload, onLoadSample, initialResu
     }
   };
 
-  if (!activeDoc) {
+  if (!activeDoc && !result) {
     return (
       <div>
         <div className="page-header">
@@ -395,10 +471,10 @@ export function TranslateView({ activeDoc, onGoUpload, onLoadSample, initialResu
         <div className="card reading-surface">
           <div className="card-header">
             <h2 className="card-title">Original Document</h2>
-            <CopyButton text={activeDoc.extracted_text} />
+            <CopyButton text={activeDoc?.extracted_text || ''} />
           </div>
           <div style={{ whiteSpace: 'pre-wrap', maxHeight: 420, overflowY: 'auto' }}>
-            {activeDoc.extracted_text}
+            {activeDoc?.extracted_text || 'Original document text was not stored.'}
           </div>
         </div>
 
@@ -408,7 +484,18 @@ export function TranslateView({ activeDoc, onGoUpload, onLoadSample, initialResu
               Translated ({result?.target_language || targetLang})
               {result?.is_demo && <span className="badge">Demo Mode</span>}
             </h2>
-            <CopyButton text={result?.translated_text || ''} />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <CopyButton text={result?.translated_text || ''} />
+              {result && (
+                <ExportBar
+                  title={`Translation (${result.target_language}) — ${activeDoc?.filename || 'Document'}`}
+                  filenameBase={`translation_${result.target_language.toLowerCase()}`}
+                  sections={[
+                    { heading: `Translated Text (${result.target_language})`, body: result.translated_text },
+                  ]}
+                />
+              )}
+            </div>
           </div>
           {!result ? (
             <p style={{ color: 'var(--color-text-muted)', margin: 0 }}>
@@ -439,6 +526,7 @@ export function SpeechView({ activeDoc, onGoUpload, onLoadSample }) {
   const [rate, setRate] = useState(1.0);
   const [status, setStatus] = useState('idle'); // idle | playing | paused
   const [activeSentenceIdx, setActiveSentenceIdx] = useState(-1);
+  const [downloadingAudio, setDownloadingAudio] = useState(false);
   const [error, setError] = useState('');
   const cancelledRef = useRef(false);
 
@@ -515,6 +603,31 @@ export function SpeechView({ activeDoc, onGoUpload, onLoadSample }) {
     setActiveSentenceIdx(-1);
   };
 
+  const handleDownloadMp3 = async () => {
+    if (!activeDoc?.extracted_text) return;
+    setError('');
+    setDownloadingAudio(true);
+    try {
+      const blob = await api.downloadTtsAudio({
+        text: activeDoc.extracted_text,
+        rate,
+        filename: (activeDoc.filename || 'narration').replace(/\.[^.]+$/, ''),
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(activeDoc.filename || 'narration').replace(/\.[^.]+$/, '')}.mp3`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.message || 'Could not download MP3 audio.');
+    } finally {
+      setDownloadingAudio(false);
+    }
+  };
+
   if (!activeDoc) {
     return (
       <div>
@@ -566,6 +679,15 @@ export function SpeechView({ activeDoc, onGoUpload, onLoadSample }) {
           >
             <Square size={16} />
             Stop
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={handleDownloadMp3}
+            disabled={downloadingAudio}
+          >
+            {downloadingAudio ? <Loader2 size={16} className="spin" /> : <Download size={16} />}
+            {downloadingAudio ? 'Generating...' : 'Download MP3'}
           </button>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
@@ -663,7 +785,7 @@ export function StudyView({ activeDoc, onGoUpload, onLoadSample, initialResult, 
     }
   };
 
-  if (!activeDoc) {
+  if (!activeDoc && !result) {
     return (
       <div>
         <div className="page-header">
@@ -680,7 +802,7 @@ export function StudyView({ activeDoc, onGoUpload, onLoadSample, initialResult, 
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 className="page-title">Study Mode</h1>
-          <p className="page-subtitle">Active learning tools built from {activeDoc.filename}.</p>
+          <p className="page-subtitle">Active learning tools built from {activeDoc?.filename || 'Saved Result'}.</p>
         </div>
         <button type="button" className="btn btn-primary" disabled={loading} onClick={handleGenerate}>
           {loading ? <Loader2 size={16} className="spin" /> : <BookOpen size={16} />}
@@ -713,7 +835,22 @@ export function StudyView({ activeDoc, onGoUpload, onLoadSample, initialResult, 
           <div className="card reading-surface">
             <div className="card-header">
               <h2 className="card-title">Revision Notes</h2>
-              <CopyButton text={(result.revision_notes || []).join('\n')} />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <CopyButton text={(result.revision_notes || []).join('\n')} />
+                <ExportBar
+                  title={`Study Guide — ${activeDoc?.filename || 'Document'}`}
+                  filenameBase="study_guide"
+                  sections={[
+                    { heading: 'Revision Notes', body: result.revision_notes || [] },
+                    ...(result.qa_pairs?.length
+                      ? [{
+                          heading: 'Q&A Review',
+                          body: result.qa_pairs.map((qa) => `Q: ${qa.question} | A: ${qa.answer}`),
+                        }]
+                      : []),
+                  ]}
+                />
+              </div>
             </div>
             <ul style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 8 }}>
               {(result.revision_notes || []).map((note, i) => (
@@ -843,7 +980,7 @@ export function ActionsView({ activeDoc, onGoUpload, onLoadSample, initialResult
     );
   };
 
-  if (!activeDoc) {
+  if (!activeDoc && tasks.length === 0) {
     return (
       <div>
         <div className="page-header">
@@ -879,10 +1016,22 @@ export function ActionsView({ activeDoc, onGoUpload, onLoadSample, initialResult
               Checklist ({completedCount}/{tasks.length} completed)
               {isDemo && <span className="badge">Demo Mode</span>}
             </h2>
-            <CopyButton
-              text={tasks.map((t) => `[${t.completed ? 'x' : ' '}] ${t.task}`).join('\n')}
-              label="Copy Checklist"
-            />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <CopyButton
+                text={tasks.map((t) => `[${t.completed ? 'x' : ' '}] ${t.task}`).join('\n')}
+                label="Copy Checklist"
+              />
+              <ExportBar
+                title={`Action Checklist — ${activeDoc?.filename || 'Document'}`}
+                filenameBase="action_checklist"
+                sections={[
+                  {
+                    heading: 'Action Items',
+                    body: tasks.map((t) => `[${t.completed ? 'x' : ' '}] ${t.task}${t.priority ? ` (${t.priority})` : ''}`),
+                  },
+                ]}
+              />
+            </div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {tasks.map((task) => (
@@ -974,7 +1123,7 @@ export function AssistantView({ activeDoc, onGoUpload, onLoadSample, initialResu
     }
   };
 
-  if (!activeDoc) {
+  if (!activeDoc && !result) {
     return (
       <div>
         <div className="page-header">
@@ -992,7 +1141,7 @@ export function AssistantView({ activeDoc, onGoUpload, onLoadSample, initialResu
         <div>
           <h1 className="page-title">AI Reading Assistant</h1>
           <p className="page-subtitle">
-            Ask questions about <strong>{activeDoc.filename}</strong>. Answers are strictly based on the document.
+            Ask questions about <strong>{activeDoc?.filename || 'Saved Result'}</strong>. Answers are strictly based on the document.
           </p>
         </div>
         {messages.length > 0 && (
@@ -1002,7 +1151,7 @@ export function AssistantView({ activeDoc, onGoUpload, onLoadSample, initialResu
         )}
       </div>
 
-      <MedicalDisclaimer visible={activeDoc.is_medical_sensitive} />
+      <MedicalDisclaimer visible={activeDoc?.is_medical_sensitive} />
       <ErrorBanner message={error} onDismiss={() => setError('')} />
 
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

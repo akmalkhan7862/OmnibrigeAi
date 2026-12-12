@@ -54,6 +54,13 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  generateFlashcards: (payload) =>
+    request('/ai/flashcards', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
   extractActions: (payload) =>
     request('/ai/actions', {
       method: 'POST',
@@ -80,4 +87,30 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(prefs),
     }),
+
+  exportDocx: async (payload) => {
+    const res = await fetch(`${API_BASE}/export/docx`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail || `Export failed (${res.status})`);
+    }
+    return res.blob();
+  },
+
+  downloadTtsAudio: async (payload) => {
+    const res = await fetch(`${API_BASE}/ai/tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail || `Audio generation failed (${res.status})`);
+    }
+    return res.blob();
+  },
 };

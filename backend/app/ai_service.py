@@ -195,9 +195,58 @@ class AzureOpenAIService:
             scored.append((idx, score, sent))
         return scored
 
+    def _count_syllables(self, word: str) -> int:
+        word = re.sub(r"[^a-z]", "", word.lower())
+        if not word:
+            return 0
+        if len(word) <= 3:
+            return 1
+        word = re.sub(r"(?:[^laeiouy]es|ed|[^laeiouy]e)$", "", word)
+        word = re.sub(r"^y", "", word)
+        vowels = re.findall(r"[aeiouy]{1,2}", word)
+        return max(1, len(vowels))
+
+    def compute_readability(self, text: str) -> Dict[str, Any]:
+        """Compute Flesch Reading Ease and Flesch-Kincaid Grade Level for text."""
+        words = re.findall(r"[A-Za-z0-9']+", text or "")
+        sentences = [s for s in re.split(r"[.!?]+", text or "") if s.strip()]
+        word_count = len(words)
+        sentence_count = max(1, len(sentences))
+        if word_count == 0:
+            return {
+                "grade_level": 1.0,
+                "reading_ease": 100.0,
+                "label": "Easy (Elementary)",
+                "word_count": 0,
+                "sentence_count": 0,
+                "avg_sentence_length": 0.0,
+            }
+        syllables = sum(self._count_syllables(w) for w in words) or word_count
+        asl = word_count / sentence_count
+        asw = syllables / word_count
+        grade = max(1.0, min(18.0, round(0.39 * asl + 11.8 * asw - 15.59, 1)))
+        ease = max(0.0, min(100.0, round(206.835 - 1.015 * asl - 84.6 * asw, 1)))
+        if grade <= 6.0:
+            label = "Easy (Elementary)"
+        elif grade <= 9.0:
+            label = "Plain (Middle School)"
+        elif grade <= 12.0:
+            label = "Standard (High School)"
+        else:
+            label = "Complex (College+)"
+        return {
+            "grade_level": grade,
+            "reading_ease": ease,
+            "label": label,
+            "word_count": word_count,
+            "sentence_count": sentence_count,
+            "avg_sentence_length": round(asl, 1),
+        }
+
     # ---------- 1. AI Simplifier ----------
     def simplify(self, text: str, level: str = "simple") -> Dict[str, Any]:
         level = level.lower() if level.lower() in {"simple", "medium", "detailed"} else "simple"
+        original_readability = self.compute_readability(text)
         if self.is_configured:
             try:
                 system_prompt = (
@@ -207,7 +256,14 @@ class AzureOpenAIService:
                     "'key_terms' (array of objects with 'term' and 'plain_meaning')."
                 )
                 data = self._chat_json(system_prompt, text[:12000])
-                data.update({"level": level, "is_demo": False, "mode_used": "azure_openai"})
+                simplified_readability = self.compute_readability(data.get("simplified_text", ""))
+                data.update({
+                    "level": level,
+                    "is_demo": False,
+                    "mode_used": "azure_openai",
+                    "original_readability": original_readability,
+                    "simplified_readability": simplified_readability,
+                })
                 return data
             except Exception:
                 pass
@@ -273,13 +329,16 @@ class AzureOpenAIService:
                         "plain_meaning": f"Frequently referenced topic in this document.",
                     })
 
+        simplified_text = "\n\n".join(selected) if selected else text
         return {
-            "simplified_text": "\n\n".join(selected) if selected else text,
+            "simplified_text": simplified_text,
             "explanation": explanation,
             "key_terms": key_terms[:6],
             "level": level,
             "is_demo": True,
             "mode_used": "demo_fallback",
+            "original_readability": original_readability,
+            "simplified_readability": self.compute_readability(simplified_text),
         }
 
     # ---------- 2. Smart Summary ----------
@@ -445,6 +504,134 @@ class AzureOpenAIService:
             "topics": topics,
             "mcqs": mcqs,
             "qa_pairs": qa_pairs,
+            "is_demo": True,
+            "mode_used": "demo_fallback",
+        }
+
+    # ---------- 4b. Smart Flashcards ----------
+    def generate_flashcards(self, text: str, topic: str = "", count: int = 10) -> Dict[str, Any]:
+        topic_clean = (topic or "").strip()
+        target_count = max(3, min(20, int(count or 10)))
+
+        if self.is_configured:
+            try:
+                topic_clause = f" Focus specifically on the topic: '{topic_clean}'." if topic_clean else ""
+                system_prompt = (
+                    "You are OmniBridge AI Flashcard Tutor. Generate concise, accurate Q&A study flashcards "
+                    f"strictly grounded in the provided document.{topic_clause} "
+                    f"Generate up to {target_count} flashcards. Return strict JSON with keys: "
+                    "'flashcards' (array of objects with 'id' (int), 'question' (string), 'answer' (string), 'topic' (string)), "
+                    "'topics' (array of topic strings)."
+                )
+                data = self._chat_json(system_prompt, text[:12000])
+                data.update({
+                    "topic_filter": topic_clean,
+                    "is_demo": False,
+                    "mode_used": "azure_openai",
+                })
+                return data
+            except Exception:
+                pass
+
+        sentences = self._split_sentences(text)
+        keywords = self._top_keywords(text, 8)
+        topics = [kw.capitalize() for kw in keywords]
+
+        # Score and optionally prioritize sentences matching the requested topic
+        scored = self._score_sentences(sentences, text)
+        if topic_clean:
+            matching = [item for item in scored if topic_clean.lower() in item[2].lower()]
+            others = [item for item in scored if topic_clean.lower() not in item[2].lower()]
+            ordered_sents = [item[2] for item in sorted(matching, key=lambda x: x[1], reverse=True)] + [
+                item[2] for item in sorted(others, key=lambda x: x[1], reverse=True)
+            ]
+        else:
+            ordered_sents = [item[2] for item in sorted(scored, key=lambda x: x[1], reverse=True)]
+
+        flashcards: List[Dict[str, Any]] = []
+        seen_questions = set()
+
+        def add_card(question: str, answer: str, card_topic: str) -> None:
+            q_norm = question.strip().lower()
+            if not question.strip() or not answer.strip() or q_norm in seen_questions:
+                return
+            seen_questions.add(q_norm)
+            flashcards.append({
+                "id": len(flashcards) + 1,
+                "question": question.strip(),
+                "answer": answer.strip(),
+                "topic": card_topic,
+            })
+
+        # Pass 1: Definition & explanation cards from sentences
+        for idx, sent in enumerate(ordered_sents):
+            if len(flashcards) >= target_count:
+                break
+            sent_words = [
+                w for w in re.findall(r"\b[A-Za-z][A-Za-z-]{3,}\b", sent) if w.lower() not in STOPWORDS
+            ]
+            card_topic = topic_clean or next(
+                (kw.capitalize() for kw in keywords if kw in sent.lower()),
+                topics[idx % len(topics)] if topics else "Key Concept",
+            )
+
+            def_match = re.match(r"^([A-Z][A-Za-z0-9\s\-]{2,45}?)\s+(?:is|are|refers to|means)\s+(.+)$", sent)
+            if def_match:
+                subject = def_match.group(1).strip()
+                add_card(f"What is {subject} according to the document?", sent, card_topic)
+                continue
+
+            if sent_words:
+                focus_word = next(
+                    (w for w in sent_words if w.lower() in keywords),
+                    sent_words[0],
+                )
+                if idx % 3 == 1:
+                    blanked = re.sub(rf"\b{re.escape(focus_word)}\b", "______", sent, count=1)
+                    add_card(
+                        f"Complete this key concept from the document:\n\"{blanked}\"",
+                        f"{focus_word} — {sent}",
+                        card_topic,
+                    )
+                else:
+                    add_card(
+                        f"What does the document explain about '{focus_word}'?",
+                        sent,
+                        card_topic,
+                    )
+
+        # Pass 2: Plain-language vocabulary cards if still under target_count
+        if len(flashcards) < target_count:
+            lowered_text = text.lower()
+            for complex_word, simple_word in PLAIN_LANGUAGE_MAP.items():
+                if len(flashcards) >= target_count:
+                    break
+                if re.search(rf"\b{re.escape(complex_word)}\b", lowered_text):
+                    add_card(
+                        f"In plain language, what does '{complex_word}' mean?",
+                        f"{simple_word.capitalize()}.",
+                        topic_clean or "Vocabulary",
+                    )
+
+        # Pass 3: Additional keyword/concept recall cards from remaining sentences
+        if len(flashcards) < target_count:
+            for sent in ordered_sents:
+                if len(flashcards) >= target_count:
+                    break
+                words = [w for w in re.findall(r"\b[A-Za-z]{5,}\b", sent) if w.lower() not in STOPWORDS]
+                if len(words) >= 2:
+                    kw = words[-1]
+                    card_topic = topic_clean or (topics[0] if topics else "Review")
+                    add_card(
+                        f"Why is '{kw}' mentioned in this section?",
+                        sent,
+                        card_topic,
+                    )
+
+        return {
+            "flashcards": flashcards[:target_count],
+            "topics": topics,
+            "topic_filter": topic_clean,
             "is_demo": True,
             "mode_used": "demo_fallback",
         }

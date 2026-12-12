@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Sparkles,
   Volume2,
+  Wand2,
 } from 'lucide-react';
 import DocumentUploader from '../components/DocumentUploader';
 import { MedicalDisclaimer } from '../components/CommonUI';
@@ -28,6 +29,7 @@ export default function DashboardPage({
   onDocumentLoaded,
   onClearDocument,
   onNavigate,
+  onMakeAccessible,
   stats,
   recentDocs,
   onLoadRecentDoc,
@@ -79,6 +81,35 @@ export default function DashboardPage({
           onClearDocument={onClearDocument}
         />
       </div>
+
+      {activeDoc && onMakeAccessible && (
+        <div
+          className="card"
+          style={{
+            marginBottom: 24,
+            background: 'var(--color-secondary-soft)',
+            borderColor: 'var(--color-secondary)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 14,
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '1.05rem', color: 'var(--color-primary)' }}>
+              One-Click Accessibility Ready
+            </div>
+            <div style={{ fontSize: '0.9rem', color: 'var(--color-text-muted)' }}>
+              Automatically simplify, summarize, extract key vocabulary, deadlines, action items, audio, and DOCX export for <strong>{activeDoc.filename}</strong>.
+            </div>
+          </div>
+          <button type="button" className="btn btn-primary" onClick={onMakeAccessible}>
+            <Wand2 size={16} />
+            Make This Document Accessible
+          </button>
+        </div>
+      )}
 
       {/* Quick-Access Feature Cards */}
       <div style={{ marginBottom: 24 }}>
